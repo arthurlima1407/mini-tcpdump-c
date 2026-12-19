@@ -1,0 +1,7 @@
+# binários e objetos gerados pelo make
+build/
+*.o
+
+# arquivos de editor
+.vscode/
+*.swp
