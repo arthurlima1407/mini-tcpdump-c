@@ -5,3 +5,6 @@ build/
 # arquivos de editor
 .vscode/
 *.swp
+
+# capturas de exemplo baixadas (ver README)
+samples/

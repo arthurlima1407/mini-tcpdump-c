@@ -1,0 +1,180 @@
+/*
+Testes do leitor de .pcap (M1).
+Degrau 1: leitura de inteiros nas duas ordens e cabecalho global.
+Os cabecalhos sao montados em vetores, entao nao precisamos de arquivos para testar.
+*/
+
+#include "pcap.h"
+#include "check.h"
+
+#include <stdio.h>
+#include <string.h>
+
+// grava um inteiro na ordem pedida (o inverso do pcap_read_*), para montar cabecalhos de teste
+static void put_u16(uint8_t *p, uint16_t v, int big_endian)
+{
+    if (big_endian) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+    else            { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+}
+
+static void put_u32(uint8_t *p, uint32_t v, int big_endian)
+{
+    for (int i = 0; i < 4; i++) {
+        int shift = big_endian ? 8 * (3 - i) : 8 * i;
+        p[i] = (uint8_t)(v >> shift);
+    }
+}
+
+// monta um cabecalho global de 24 bytes; o magic e gravado na mesma ordem dos outros campos
+static void make_header(uint8_t h[PCAP_FILE_HEADER_LEN], int big_endian, int nanoseconds,
+                        uint16_t major, uint16_t minor, uint32_t snaplen, uint32_t link)
+{
+    memset(h, 0, PCAP_FILE_HEADER_LEN);
+    put_u32(h, nanoseconds ? 0xa1b23c4dU : 0xa1b2c3d4U, big_endian);
+    put_u16(h + 4, major, big_endian);
+    put_u16(h + 6, minor, big_endian);
+    put_u32(h + 16, snaplen, big_endian);
+    put_u32(h + 20, link, big_endian);
+}
+
+static void test_read_integers(void)
+{
+    printf("test_read_integers\n");
+    uint8_t b[4] = {0x12, 0x34, 0x56, 0x78};
+    uint8_t ff[4] = {0xff, 0xff, 0xff, 0xff};
+
+    CHECK(pcap_read_u16(b, 1) == 0x1234);
+    CHECK(pcap_read_u16(b, 0) == 0x3412);
+    CHECK(pcap_read_u32(b, 1) == 0x12345678U);
+    CHECK(pcap_read_u32(b, 0) == 0x78563412U);
+    // bytes 0xff no topo: pega o erro de deslocar um int com sinal
+    CHECK(pcap_read_u32(ff, 1) == 0xffffffffU);
+    CHECK(pcap_read_u32(ff, 0) == 0xffffffffU);
+}
+
+// os 24 primeiros bytes de samples/http.cap, copiados do xxd
+static void test_real_header(void)
+{
+    printf("test_real_header\n");
+    const uint8_t h[24] = {
+        0xd4, 0xc3, 0xb2, 0xa1, 0x02, 0x00, 0x04, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xff, 0xff, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00
+    };
+    PcapFileHeader hdr;
+
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_OK);
+    CHECK(hdr.big_endian == 0);
+    CHECK(hdr.nanoseconds == 0);
+    CHECK(hdr.version_major == 2 && hdr.version_minor == 4);
+    CHECK(hdr.snaplen == 65535);
+    CHECK(hdr.linktype == PCAP_LINKTYPE_ETHERNET);
+    CHECK(hdr.fcs_present == 0);
+}
+
+// os 4 magics: os mesmos campos tem que sair iguais nas duas ordens
+static void test_four_magics(void)
+{
+    printf("test_four_magics\n");
+    for (int be = 0; be <= 1; be++) {
+        for (int ns = 0; ns <= 1; ns++) {
+            uint8_t h[24];
+            PcapFileHeader hdr;
+            make_header(h, be, ns, 2, 4, 262144, 276);   // 276 > 255: usa os 2 bytes do linktype
+
+            CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_OK);
+            CHECK(hdr.big_endian == be);
+            CHECK(hdr.nanoseconds == ns);
+            CHECK(hdr.version_major == 2 && hdr.version_minor == 4);
+            CHECK(hdr.snaplen == 262144);
+            CHECK(hdr.linktype == 276);
+        }
+    }
+}
+
+static void test_short_buffer(void)
+{
+    printf("test_short_buffer\n");
+    uint8_t h[24];
+    PcapFileHeader hdr;
+    make_header(h, 0, 0, 2, 4, 65535, 1);
+
+    CHECK(pcap_parse_file_header(h, 23, &hdr) == PCAP_ERR_SHORT);
+    CHECK(pcap_parse_file_header(h, 0, &hdr) == PCAP_ERR_SHORT);
+}
+
+static void test_bad_magic_and_pcapng(void)
+{
+    printf("test_bad_magic_and_pcapng\n");
+    uint8_t h[24];
+    PcapFileHeader hdr;
+
+    memset(h, 0, sizeof(h));
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_MAGIC);
+
+    memcpy(h, "GIF8", 4);   // outro tipo de arquivo qualquer
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_MAGIC);
+
+    const uint8_t ng[4] = {0x0a, 0x0d, 0x0d, 0x0a};
+    memcpy(h, ng, 4);
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_PCAPNG);
+}
+
+static void test_invalid_fields(void)
+{
+    printf("test_invalid_fields\n");
+    uint8_t h[24];
+    PcapFileHeader hdr;
+
+    make_header(h, 0, 0, 1, 0, 65535, 1);
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_VERSION);
+
+    make_header(h, 1, 0, 2, 4, 0, 1);
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_SNAPLEN);
+
+    make_header(h, 0, 0, 2, 4, 65535, 1U | (1U << 27));   // bit R
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_RESERVED);
+
+    make_header(h, 1, 0, 2, 4, 65535, 1U | (1U << 16));   // reservado
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_ERR_RESERVED);
+}
+
+// bit P ligado com FCS len = 2 palavras: cada quadro Ethernet traz 4 bytes de FCS no fim
+static void test_fcs_bits(void)
+{
+    printf("test_fcs_bits\n");
+    uint8_t h[24];
+    PcapFileHeader hdr;
+    uint32_t link = (2U << 28) | (1U << 26) | PCAP_LINKTYPE_ETHERNET;
+
+    make_header(h, 1, 0, 2, 4, 65535, link);
+    CHECK(pcap_parse_file_header(h, sizeof(h), &hdr) == PCAP_OK);
+    CHECK(hdr.linktype == PCAP_LINKTYPE_ETHERNET);
+    CHECK(hdr.fcs_present == 1);
+    CHECK(hdr.fcs_len == 4);
+}
+
+static void test_messages(void)
+{
+    printf("test_messages\n");
+    for (int code = PCAP_ERR_RESERVED; code <= PCAP_OK; code++) {
+        CHECK(strcmp(pcap_strerror(code), "erro desconhecido") != 0);
+    }
+    CHECK(strcmp(pcap_linktype_name(1), "Ethernet") == 0);
+    CHECK(strcmp(pcap_linktype_name(9999), "desconhecido") == 0);
+}
+
+int main(void)
+{
+    printf("== M1 degrau 1: cabecalho global ==\n");
+    test_read_integers();
+    test_real_header();
+    test_four_magics();
+    test_short_buffer();
+    test_bad_magic_and_pcapng();
+    test_invalid_fields();
+    test_fcs_bits();
+    test_messages();
+
+    return check_summary();
+}

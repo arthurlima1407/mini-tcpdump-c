@@ -1,0 +1,126 @@
+/*
+Leitura do cabecalho global de um arquivo .pcap (M1, degrau 1).
+A funcao principal trabalha sobre um buffer de bytes e nao sobre um FILE*:
+assim ela pode ser testada com vetores montados a mao, sem criar arquivos.
+*/
+
+#include "pcap.h"
+
+/*
+monta o numero byte a byte com deslocamentos, em vez de fazer *(uint32_t *)p.
+o cast funcionaria "por sorte": depende da ordem de bytes desta maquina, e ler um
+uint32_t de um endereco desalinhado (ou por um ponteiro de outro tipo) e undefined behavior.
+*/
+uint16_t pcap_read_u16(const uint8_t *p, int big_endian)
+{
+    if (big_endian) {
+        return (uint16_t)((p[0] << 8) | p[1]);
+    }
+    return (uint16_t)((p[1] << 8) | p[0]);
+}
+
+uint32_t pcap_read_u32(const uint8_t *p, int big_endian)
+{
+    if (big_endian) {
+        return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
+             | ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+    }
+    return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16)
+         | ((uint32_t)p[1] << 8)  |  (uint32_t)p[0];
+}
+
+/*
+o magic e comparado como sequencia de bytes (secao 4.1 da especificacao):
+  a1 b2 c3 d4 = big-endian, microssegundos      d4 c3 b2 a1 = little-endian, microssegundos
+  a1 b2 3c 4d = big-endian, nanossegundos       4d 3c b2 a1 = little-endian, nanossegundos
+devolve 1 e preenche os dois flags se reconhecer, senao 0.
+*/
+static int parse_magic(const uint8_t *m, int *big_endian, int *nanoseconds)
+{
+    if (m[0] == 0xa1 && m[1] == 0xb2 && m[2] == 0xc3 && m[3] == 0xd4) {
+        *big_endian = 1; *nanoseconds = 0; return 1;
+    }
+    if (m[0] == 0xd4 && m[1] == 0xc3 && m[2] == 0xb2 && m[3] == 0xa1) {
+        *big_endian = 0; *nanoseconds = 0; return 1;
+    }
+    if (m[0] == 0xa1 && m[1] == 0xb2 && m[2] == 0x3c && m[3] == 0x4d) {
+        *big_endian = 1; *nanoseconds = 1; return 1;
+    }
+    if (m[0] == 0x4d && m[1] == 0x3c && m[2] == 0xb2 && m[3] == 0xa1) {
+        *big_endian = 0; *nanoseconds = 1; return 1;
+    }
+    return 0;
+}
+
+/*
+layout do cabecalho (offsets em bytes):
+  0 magic | 4 versao major | 6 versao minor | 8 e 12 reservados | 16 snaplen | 20 linktype
+o campo de 32 bits do offset 20, do bit mais alto para o mais baixo, e:
+  4 bits FCS len | 1 bit R | 1 bit P | 10 bits reservados | 16 bits linktype
+*/
+int pcap_parse_file_header(const uint8_t *buf, size_t len, PcapFileHeader *out)
+{
+    if (len < PCAP_FILE_HEADER_LEN) {
+        return PCAP_ERR_SHORT;
+    }
+
+    if (!parse_magic(buf, &out->big_endian, &out->nanoseconds)) {
+        // um .pcapng comeca com o bloco 0x0A0D0D0A, que e igual nas duas ordens
+        if (buf[0] == 0x0a && buf[1] == 0x0d && buf[2] == 0x0d && buf[3] == 0x0a) {
+            return PCAP_ERR_PCAPNG;
+        }
+        return PCAP_ERR_MAGIC;
+    }
+
+    int be = out->big_endian;
+    out->version_major = pcap_read_u16(buf + 4, be);
+    out->version_minor = pcap_read_u16(buf + 6, be);
+    out->snaplen       = pcap_read_u32(buf + 16, be);
+    uint32_t link      = pcap_read_u32(buf + 20, be);   // offsets 8 e 12 sao ignorados
+
+    if (out->version_major != 2) {
+        return PCAP_ERR_VERSION;
+    }
+    if (out->snaplen == 0) {
+        return PCAP_ERR_SNAPLEN;
+    }
+
+    unsigned r_bit    = (link >> 27) & 0x1;
+    unsigned reserved = (link >> 16) & 0x3FF;
+    if (r_bit != 0 || reserved != 0) {
+        return PCAP_ERR_RESERVED;
+    }
+
+    out->linktype    = (uint16_t)(link & 0xFFFF);
+    out->fcs_present = (int)((link >> 26) & 0x1);
+    out->fcs_len     = out->fcs_present ? ((link >> 28) & 0xF) * 2 : 0;   // em palavras de 2 bytes
+    return PCAP_OK;
+}
+
+const char *pcap_strerror(int code)
+{
+    switch (code) {
+    case PCAP_OK:           return "ok";
+    case PCAP_ERR_SHORT:    return "arquivo menor que o cabecalho de 24 bytes";
+    case PCAP_ERR_MAGIC:    return "magic number desconhecido: nao e um arquivo .pcap";
+    case PCAP_ERR_PCAPNG:   return "arquivo .pcapng (outro formato); converta com: editcap -F pcap entrada.pcapng saida.pcap";
+    case PCAP_ERR_VERSION:  return "versao do formato diferente de 2.x";
+    case PCAP_ERR_SNAPLEN:  return "snaplen igual a 0 (proibido pela especificacao)";
+    case PCAP_ERR_RESERVED: return "bits reservados do campo de linktype diferentes de 0";
+    default:                return "erro desconhecido";
+    }
+}
+
+// valores do registro de linktypes (draft-ietf-opsawg-pcaplinktype)
+const char *pcap_linktype_name(uint16_t linktype)
+{
+    switch (linktype) {
+    case 0:   return "BSD loopback";
+    case 1:   return "Ethernet";
+    case 101: return "IP puro (sem enlace)";
+    case 105: return "IEEE 802.11 (Wi-Fi)";
+    case 113: return "Linux cooked (SLL)";
+    case 276: return "Linux cooked v2 (SLL2)";
+    default:  return "desconhecido";
+    }
+}

@@ -1,36 +1,42 @@
 # Makefile do projeto mini-tcpdump + ping
 #
-#   make        -> compila os testes
+#   make        -> compila o minidump e os testes
 #   make test   -> compila e roda os testes
-#   make asan   -> compila com AddressSanitizer + UBSan e roda os testes
+#   make asan   -> roda os testes com AddressSanitizer + UBSan
 #                  (-fno-sanitize-recover=all: qualquer erro encerra o
-#                   programa com código != 0, então o make acusa a falha)
+#                   programa com codigo != 0, entao o make acusa a falha)
 #   make clean  -> apaga a pasta build/
 
 CC     = gcc
 CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -g -Iinclude
+ASAN   = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 BUILD  = build
 
-# Código do projeto que os testes usam (vai crescer a cada parte/marco)
-SRC = src/hash.c
-HDR = include/hash.h
+HDR  = include/hash.h include/pcap.h tests/check.h
 
-all: $(BUILD)/test_hash
+all: $(BUILD)/minidump $(BUILD)/test_hash $(BUILD)/test_pcap
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/test_hash: tests/test_hash.c $(SRC) $(HDR) | $(BUILD)
-	$(CC) $(CFLAGS) tests/test_hash.c $(SRC) -o $@
+$(BUILD)/minidump: src/main.c src/pcap.c $(HDR) | $(BUILD)
+	$(CC) $(CFLAGS) src/main.c src/pcap.c -o $@
 
-test: $(BUILD)/test_hash
+$(BUILD)/test_hash: tests/test_hash.c src/hash.c $(HDR) | $(BUILD)
+	$(CC) $(CFLAGS) tests/test_hash.c src/hash.c -o $@
+
+$(BUILD)/test_pcap: tests/test_pcap.c src/pcap.c $(HDR) | $(BUILD)
+	$(CC) $(CFLAGS) tests/test_pcap.c src/pcap.c -o $@
+
+test: $(BUILD)/test_hash $(BUILD)/test_pcap
 	./$(BUILD)/test_hash
+	./$(BUILD)/test_pcap
 
 asan: | $(BUILD)
-	$(CC) $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all \
-		-fno-omit-frame-pointer \
-		tests/test_hash.c $(SRC) -o $(BUILD)/test_hash_asan
+	$(CC) $(CFLAGS) $(ASAN) tests/test_hash.c src/hash.c -o $(BUILD)/test_hash_asan
+	$(CC) $(CFLAGS) $(ASAN) tests/test_pcap.c src/pcap.c -o $(BUILD)/test_pcap_asan
 	./$(BUILD)/test_hash_asan
+	./$(BUILD)/test_pcap_asan
 
 clean:
 	rm -rf $(BUILD)

@@ -7,14 +7,14 @@ O objetivo é aprender na prática como os pacotes são organizados byte a byte
 (Ethernet, IPv4, TCP, UDP, ICMP, ARP) e como o Linux entrega esses pacotes para
 um programa (raw sockets).
 
-> **Status:** em desenvolvimento. M0 concluído; próximo: M1.
+> **Status:** em desenvolvimento. M0 concluído; M1 no degrau 1 (cabeçalho global).
 
 ## Roteiro
 
 | Marco | Conteúdo | Status |
 |---|---|---|
 | M0 | Tabela hash em C (base para as estatísticas) | concluído |
-| M1 | Parser de arquivos `.pcap` offline: Ethernet e IPv4 | pendente |
+| M1 | Parser de arquivos `.pcap` offline: Ethernet e IPv4 | em andamento |
 | M2 | TCP, UDP, ICMP e ARP, filtros e estatísticas | pendente |
 | M3 | Captura ao vivo com raw socket (`AF_PACKET`) | pendente |
 | M4 | `ping` próprio com ICMP (checksum e RTT) | pendente |
@@ -37,6 +37,22 @@ um programa (raw sockets).
   medição real para justificar. O caminho já está escolhido: crescer pela
   lista de primos (101, 211, 431, 863...).
 
+### M1: leitura de `.pcap`
+
+Especificação seguida: [draft-ietf-opsawg-pcap](https://datatracker.ietf.org/doc/draft-ietf-opsawg-pcap/)
+(Internet-Draft do IETF; ainda não publicado como RFC).
+
+| Degrau | Conteúdo | Status |
+|---|---|---|
+| 1 | Cabeçalho global: magic, ordem de bytes, versão, snaplen, linktype | feito |
+| 2 | Registros de pacote (16 bytes + dados) e validação de tamanhos | pendente |
+| 3 | Ethernet: MACs e EtherType | pendente |
+| 4 | IPv4: versão, IHL, tamanho, TTL, protocolo, IPs, checksum | pendente |
+| 5 | Gerador de `.pcap` sintético e casos de borda | pendente |
+
+Os números do arquivo são lidos byte a byte com deslocamentos (`pcap_read_u16`/`pcap_read_u32`),
+na ordem indicada pelo magic, sem depender da ordem da máquina que lê.
+
 ### API da tabela (`include/hash.h`)
 
 | Função | O que faz |
@@ -54,7 +70,8 @@ um programa (raw sockets).
 ```
 include/   headers (.h): tipos e protótipos
 src/       implementações (.c)
-tests/     testes unitários
+tests/     testes unitários (check.h: macro CHECK compartilhada)
+samples/   capturas de exemplo baixadas (não versionado)
 tools/     ferramentas auxiliares (gerador de .pcap, a partir do M1)
 build/     binários gerados (não versionado)
 ```
@@ -64,12 +81,30 @@ build/     binários gerados (não versionado)
 Requisitos: Linux, `gcc` e `make`.
 
 ```bash
+make         # compila o minidump e os testes
 make test    # compila e roda os testes
 make asan    # roda os testes com AddressSanitizer + UBSan
 make clean   # apaga a pasta build/
 ```
 
 O código compila com `-std=c11 -Wall -Wextra -Wpedantic`, sem warnings.
+
+### Capturas de exemplo
+
+Duas capturas pequenas da [página de exemplos do Wireshark](https://wiki.wireshark.org/SampleCaptures)
+(não versionadas):
+
+```bash
+mkdir -p samples
+curl -L -o samples/http.cap https://wiki.wireshark.org/uploads/27707187aeb30df68e70c8fb9d614981/http.cap
+curl -L -o samples/dns.cap https://wiki.wireshark.org/uploads/__moin_import__/attachments/SampleCaptures/dns.cap
+```
+
+```bash
+./build/minidump samples/http.cap
+```
+
+A saída pode ser comparada com a primeira linha de `tcpdump -r samples/http.cap`.
 
 ## Decisões de design até agora
 
