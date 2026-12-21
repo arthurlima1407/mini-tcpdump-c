@@ -50,6 +50,13 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    // o arquivo e um .pcap valido, mas este programa so sabe decodificar Ethernet
+    if (hdr.linktype != PCAP_LINKTYPE_ETHERNET) {
+        fprintf(stderr, "%s: linktype %u nao suportado, so Ethernet [%s]\n",
+                argv[1], (unsigned)hdr.linktype, pcap_linktype_name(hdr.linktype));
+        return 1;
+    }
+
     int host_be = host_is_big_endian();
 
     printf("arquivo:      %s\n", argv[1]);
