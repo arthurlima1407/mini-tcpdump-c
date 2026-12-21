@@ -61,7 +61,7 @@ int main(int argc, char *argv[])
     printf("versao:       %u.%u\n", (unsigned)hdr.version_major, (unsigned)hdr.version_minor);
     printf("snaplen:      %u\n", (unsigned)hdr.snaplen);
     printf("linktype:     %u (%s)\n", (unsigned)hdr.linktype, pcap_linktype_name(hdr.linktype));
-    if (hdr.fcs_present) {
+    if (hdr.fcs_len > 0) {
         printf("fcs:          %u bytes no fim de cada quadro\n", hdr.fcs_len);
     }
     return 0;
