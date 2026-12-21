@@ -1,6 +1,7 @@
 /*
 Testes do leitor de .pcap (M1).
 Degrau 1: leitura de inteiros nas duas ordens e cabecalho global.
+Degrau 2: cabecalho de cada pacote.
 Os cabecalhos sao montados em vetores, entao nao precisamos de arquivos para testar.
 */
 
@@ -154,10 +155,80 @@ static void test_fcs_bits(void)
     CHECK(hdr.fcs_len == 4);
 }
 
+// monta os 16 bytes do cabecalho de um pacote
+static void make_record(uint8_t r[PCAP_RECORD_HEADER_LEN], int big_endian,
+                        uint32_t sec, uint32_t frac, uint32_t caplen, uint32_t origlen)
+{
+    put_u32(r, sec, big_endian);
+    put_u32(r + 4, frac, big_endian);
+    put_u32(r + 8, caplen, big_endian);
+    put_u32(r + 12, origlen, big_endian);
+}
+
+// primeiro pacote de samples/http.cap; o tcpdump -tt mostra 1084443427.311224
+static void test_real_record(void)
+{
+    printf("test_real_record\n");
+    const uint8_t r[16] = {
+        0x23, 0x4b, 0xa3, 0x40, 0xb8, 0xbf, 0x04, 0x00,
+        0x3e, 0x00, 0x00, 0x00, 0x3e, 0x00, 0x00, 0x00
+    };
+    PcapRecordHeader rec;
+
+    CHECK(pcap_parse_record_header(r, sizeof(r), 0, &rec) == PCAP_OK);
+    CHECK(rec.ts_sec == 1084443427U);
+    CHECK(rec.ts_frac == 311224U);
+    CHECK(rec.caplen == 62);
+    CHECK(rec.origlen == 62);
+}
+
+// 4 valores diferentes: pega troca de offsets entre os campos. caplen < origlen = pacote cortado
+static void test_record_both_orders(void)
+{
+    printf("test_record_both_orders\n");
+    for (int be = 0; be <= 1; be++) {
+        uint8_t r[16];
+        PcapRecordHeader rec;
+        make_record(r, be, 1000, 2000, 96, 1514);
+
+        CHECK(pcap_parse_record_header(r, sizeof(r), be, &rec) == PCAP_OK);
+        CHECK(rec.ts_sec == 1000 && rec.ts_frac == 2000);
+        CHECK(rec.caplen == 96 && rec.origlen == 1514);
+    }
+}
+
+static void test_record_short(void)
+{
+    printf("test_record_short\n");
+    uint8_t r[16];
+    PcapRecordHeader rec;
+    make_record(r, 0, 1, 2, 60, 60);
+
+    CHECK(pcap_parse_record_header(r, 15, 0, &rec) == PCAP_ERR_TRUNCATED);
+    CHECK(pcap_parse_record_header(r, 0, 0, &rec) == PCAP_ERR_TRUNCATED);
+}
+
+// o limite exato passa, um byte a mais nao
+static void test_record_caplen_limit(void)
+{
+    printf("test_record_caplen_limit\n");
+    uint8_t r[16];
+    PcapRecordHeader rec;
+
+    make_record(r, 0, 1, 2, 0, 0);
+    CHECK(pcap_parse_record_header(r, sizeof(r), 0, &rec) == PCAP_OK);
+    make_record(r, 0, 1, 2, PCAP_MAX_CAPLEN, PCAP_MAX_CAPLEN);
+    CHECK(pcap_parse_record_header(r, sizeof(r), 0, &rec) == PCAP_OK);
+    make_record(r, 0, 1, 2, PCAP_MAX_CAPLEN + 1, PCAP_MAX_CAPLEN + 1);
+    CHECK(pcap_parse_record_header(r, sizeof(r), 0, &rec) == PCAP_ERR_CAPLEN);
+    make_record(r, 0, 1, 2, 0xffffffffU, 0xffffffffU);
+    CHECK(pcap_parse_record_header(r, sizeof(r), 0, &rec) == PCAP_ERR_CAPLEN);
+}
+
 static void test_messages(void)
 {
     printf("test_messages\n");
-    for (int code = PCAP_ERR_RESERVED; code <= PCAP_OK; code++) {
+    for (int code = PCAP_ERR_CAPLEN; code <= PCAP_OK; code++) {
         CHECK(strcmp(pcap_strerror(code), "erro desconhecido") != 0);
     }
     CHECK(strcmp(pcap_linktype_name(1), "Ethernet") == 0);
@@ -175,6 +246,12 @@ int main(void)
     test_invalid_fields();
     test_fcs_bits();
     test_messages();
+
+    printf("\n== M1 degrau 2: cabecalho de pacote ==\n");
+    test_real_record();
+    test_record_both_orders();
+    test_record_short();
+    test_record_caplen_limit();
 
     return check_summary();
 }

@@ -1,7 +1,7 @@
 /*
-Leitura do cabecalho global de um arquivo .pcap (M1, degrau 1).
-A funcao principal trabalha sobre um buffer de bytes e nao sobre um FILE*:
-assim ela pode ser testada com vetores montados a mao, sem criar arquivos.
+Leitura do formato .pcap (M1): cabecalho global e cabecalho de cada pacote.
+As funcoes de parse trabalham sobre um buffer de bytes e nao sobre um FILE*:
+assim elas podem ser testadas com vetores montados a mao, sem criar arquivos.
 */
 
 #include "pcap.h"
@@ -97,6 +97,29 @@ int pcap_parse_file_header(const uint8_t *buf, size_t len, PcapFileHeader *out)
     return PCAP_OK;
 }
 
+/*
+layout (offsets em bytes): 0 segundos | 4 fracao | 8 caplen | 12 tamanho original
+o caplen vai dizer quantos bytes ler em seguida, entao e o campo perigoso: o limite e nosso
+e fixo, porque o snaplen vem do mesmo arquivo e pode ser tao falso quanto o caplen.
+*/
+int pcap_parse_record_header(const uint8_t *buf, size_t len, int big_endian,
+                             PcapRecordHeader *out)
+{
+    if (len < PCAP_RECORD_HEADER_LEN) {
+        return PCAP_ERR_TRUNCATED;
+    }
+
+    out->ts_sec  = pcap_read_u32(buf, big_endian);
+    out->ts_frac = pcap_read_u32(buf + 4, big_endian);
+    out->caplen  = pcap_read_u32(buf + 8, big_endian);
+    out->origlen = pcap_read_u32(buf + 12, big_endian);
+
+    if (out->caplen > PCAP_MAX_CAPLEN) {
+        return PCAP_ERR_CAPLEN;
+    }
+    return PCAP_OK;
+}
+
 const char *pcap_strerror(int code)
 {
     switch (code) {
@@ -107,6 +130,8 @@ const char *pcap_strerror(int code)
     case PCAP_ERR_VERSION:  return "versao do formato diferente de 2.x";
     case PCAP_ERR_SNAPLEN:  return "snaplen igual a 0 (proibido pela especificacao)";
     case PCAP_ERR_RESERVED: return "bits reservados do campo de linktype diferentes de 0";
+    case PCAP_ERR_TRUNCATED: return "o arquivo acaba no meio de um pacote";
+    case PCAP_ERR_CAPLEN:   return "tamanho de pacote acima do limite de 262144 bytes";
     default:                return "erro desconhecido";
     }
 }

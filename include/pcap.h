@@ -11,7 +11,11 @@ Os numeros do arquivo estao na ordem de bytes da maquina que gravou, e o magic n
 #include <stddef.h>
 #include <stdint.h>
 
-#define PCAP_FILE_HEADER_LEN 24
+#define PCAP_FILE_HEADER_LEN   24
+#define PCAP_RECORD_HEADER_LEN 16
+
+// maior pacote aceito, em bytes (mesmo limite do tcpdump). nao depende do snaplen do arquivo
+#define PCAP_MAX_CAPLEN 262144
 
 #define PCAP_LINKTYPE_ETHERNET 1
 
@@ -26,6 +30,13 @@ typedef struct {
     unsigned fcs_len;        // tamanho do FCS em bytes, se fcs_present
 } PcapFileHeader;
 
+typedef struct {
+    uint32_t ts_sec;         // segundos desde 1970-01-01 00:00:00 UTC
+    uint32_t ts_frac;        // micro ou nanossegundos, conforme o magic do arquivo
+    uint32_t caplen;         // bytes do pacote guardados no arquivo
+    uint32_t origlen;        // tamanho do pacote na rede (maior que caplen se foi cortado)
+} PcapRecordHeader;
+
 enum {
     PCAP_OK           =  0,
     PCAP_ERR_SHORT    = -1,  // menos de 24 bytes
@@ -33,7 +44,9 @@ enum {
     PCAP_ERR_PCAPNG   = -3,  // e um .pcapng (outro formato)
     PCAP_ERR_VERSION  = -4,  // versao diferente de 2.x
     PCAP_ERR_SNAPLEN  = -5,  // snaplen 0
-    PCAP_ERR_RESERVED = -6   // bits reservados do campo de linktype diferentes de 0
+    PCAP_ERR_RESERVED = -6,  // bits reservados do campo de linktype diferentes de 0
+    PCAP_ERR_TRUNCATED = -7, // o arquivo acaba no meio de um pacote
+    PCAP_ERR_CAPLEN   = -8   // caplen acima de PCAP_MAX_CAPLEN
 };
 
 // le um inteiro de 2 ou 4 bytes na ordem indicada, sem depender da ordem desta maquina
@@ -46,6 +59,14 @@ buf tem len bytes lidos do inicio do arquivo; a funcao so le se len >= 24.
 devolve PCAP_OK e preenche *out, ou um codigo PCAP_ERR_* (e *out fica indefinido).
 */
 int pcap_parse_file_header(const uint8_t *buf, size_t len, PcapFileHeader *out);
+
+/*
+interpreta os 16 bytes do cabecalho de um pacote. big_endian vem do PcapFileHeader.
+devolve PCAP_OK e preenche *out, PCAP_ERR_TRUNCATED se len < 16,
+ou PCAP_ERR_CAPLEN se o pacote passar do limite. depois de PCAP_OK, caplen <= PCAP_MAX_CAPLEN.
+*/
+int pcap_parse_record_header(const uint8_t *buf, size_t len, int big_endian,
+                             PcapRecordHeader *out);
 
 // mensagem de erro para um codigo PCAP_ERR_*
 const char *pcap_strerror(int code);
