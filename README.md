@@ -7,7 +7,7 @@ O objetivo é aprender na prática como os pacotes são organizados byte a byte
 (Ethernet, IPv4, TCP, UDP, ICMP, ARP) e como o Linux entrega esses pacotes para
 um programa (raw sockets).
 
-> **Status:** em desenvolvimento. M0 concluído; M1 no degrau 1 (cabeçalho global).
+> **Status:** em desenvolvimento. M0 concluído; M1 no degrau 2 de 5 (pacotes lidos em sequência).
 
 ## Roteiro
 
@@ -45,13 +45,17 @@ Especificação seguida: [draft-ietf-opsawg-pcap](https://datatracker.ietf.org/d
 | Degrau | Conteúdo | Status |
 |---|---|---|
 | 1 | Cabeçalho global: magic, ordem de bytes, versão, snaplen, linktype | feito |
-| 2 | Registros de pacote (16 bytes + dados) e validação de tamanhos | pendente |
+| 2 | Registros de pacote (16 bytes + dados) e validação de tamanhos | feito |
 | 3 | Ethernet: MACs e EtherType | pendente |
 | 4 | IPv4: versão, IHL, tamanho, TTL, protocolo, IPs, checksum | pendente |
 | 5 | Gerador de `.pcap` sintético e casos de borda | pendente |
 
 Os números do arquivo são lidos byte a byte com deslocamentos (`pcap_read_u16`/`pcap_read_u32`),
 na ordem indicada pelo magic, sem depender da ordem da máquina que lê.
+
+O `caplen` de cada pacote é recusado acima de 262144 bytes (o limite do tcpdump), seja qual
+for o `snaplen`: os dois vêm do mesmo arquivo e podem ser falsos. A leitura distingue o fim
+normal (0 bytes onde começaria um pacote) de um arquivo cortado no meio de um pacote.
 
 ### API da tabela (`include/hash.h`)
 
@@ -104,7 +108,16 @@ curl -L -o samples/dns.cap https://wiki.wireshark.org/uploads/__moin_import__/at
 ./build/minidump samples/http.cap
 ```
 
-A saída pode ser comparada com a primeira linha de `tcpdump -r samples/http.cap`.
+```
+    1  1084443427.311224  62 bytes
+    2  1084443428.222534  62 bytes
+...
+43 pacotes, 25091 bytes capturados
+```
+
+Os horários e tamanhos podem ser comparados com `tcpdump -tt -r samples/http.cap`.
+O total é a soma dos bytes gravados no arquivo; o "Data size" do `capinfos` soma o
+tamanho original dos pacotes, e os dois só diferem quando a captura cortou pacotes.
 
 ## Decisões de design até agora
 
