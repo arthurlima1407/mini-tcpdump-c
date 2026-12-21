@@ -10,6 +10,7 @@ Os numeros do arquivo estao na ordem de bytes da maquina que gravou, e o magic n
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define PCAP_FILE_HEADER_LEN   24
 #define PCAP_RECORD_HEADER_LEN 16
@@ -38,6 +39,7 @@ typedef struct {
 } PcapRecordHeader;
 
 enum {
+    PCAP_EOF          =  1,  // nao ha mais pacotes: fim normal, nao e erro
     PCAP_OK           =  0,
     PCAP_ERR_SHORT    = -1,  // menos de 24 bytes
     PCAP_ERR_MAGIC    = -2,  // nao e um .pcap
@@ -46,7 +48,8 @@ enum {
     PCAP_ERR_SNAPLEN  = -5,  // snaplen 0
     PCAP_ERR_RESERVED = -6,  // bits reservados do campo de linktype diferentes de 0
     PCAP_ERR_TRUNCATED = -7, // o arquivo acaba no meio de um pacote
-    PCAP_ERR_CAPLEN   = -8   // caplen acima de PCAP_MAX_CAPLEN
+    PCAP_ERR_CAPLEN   = -8,  // caplen acima de PCAP_MAX_CAPLEN
+    PCAP_ERR_IO       = -9   // o sistema falhou ao ler (disco, permissao...)
 };
 
 // le um inteiro de 2 ou 4 bytes na ordem indicada, sem depender da ordem desta maquina
@@ -67,6 +70,15 @@ ou PCAP_ERR_CAPLEN se o pacote passar do limite. depois de PCAP_OK, caplen <= PC
 */
 int pcap_parse_record_header(const uint8_t *buf, size_t len, int big_endian,
                              PcapRecordHeader *out);
+
+/*
+le o proximo pacote de fp, que deve estar no inicio de um registro (logo depois dos 24 bytes
+do cabecalho global, ou onde a chamada anterior parou).
+data precisa ter PCAP_MAX_CAPLEN bytes; o pacote ocupa os primeiros rec->caplen.
+devolve PCAP_OK, PCAP_EOF quando os pacotes acabam, ou um codigo PCAP_ERR_*.
+depois de um erro nao da para continuar: a posicao do proximo pacote se perdeu.
+*/
+int pcap_read_packet(FILE *fp, int big_endian, PcapRecordHeader *rec, uint8_t *data);
 
 // mensagem de erro para um codigo PCAP_ERR_*
 const char *pcap_strerror(int code);

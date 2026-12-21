@@ -2,6 +2,7 @@
 Leitura do formato .pcap (M1): cabecalho global e cabecalho de cada pacote.
 As funcoes de parse trabalham sobre um buffer de bytes e nao sobre um FILE*:
 assim elas podem ser testadas com vetores montados a mao, sem criar arquivos.
+So o pcap_read_packet mexe com o arquivo.
 */
 
 #include "pcap.h"
@@ -120,9 +121,43 @@ int pcap_parse_record_header(const uint8_t *buf, size_t len, int big_endian,
     return PCAP_OK;
 }
 
+/*
+o fread devolve menos bytes que o pedido em tres casos, e cada um tem um significado:
+  falha do sistema (ferror)              -> PCAP_ERR_IO
+  0 bytes no lugar de um cabecalho       -> PCAP_EOF, o arquivo acabou entre dois pacotes
+  qualquer outra quantidade              -> PCAP_ERR_TRUNCATED, acabou no meio de um pacote
+*/
+int pcap_read_packet(FILE *fp, int big_endian, PcapRecordHeader *rec, uint8_t *data)
+{
+    uint8_t header[PCAP_RECORD_HEADER_LEN];
+    size_t n = fread(header, 1, sizeof(header), fp);
+    if (ferror(fp)) {
+        return PCAP_ERR_IO;
+    }
+    if (n == 0) {
+        return PCAP_EOF;
+    }
+
+    int rc = pcap_parse_record_header(header, n, big_endian, rec);
+    if (rc != PCAP_OK) {
+        return rc;
+    }
+
+    // aqui caplen <= PCAP_MAX_CAPLEN, garantido pelo parse: cabe em data
+    n = fread(data, 1, rec->caplen, fp);
+    if (ferror(fp)) {
+        return PCAP_ERR_IO;
+    }
+    if (n < rec->caplen) {
+        return PCAP_ERR_TRUNCATED;
+    }
+    return PCAP_OK;
+}
+
 const char *pcap_strerror(int code)
 {
     switch (code) {
+    case PCAP_EOF:          return "fim do arquivo";
     case PCAP_OK:           return "ok";
     case PCAP_ERR_SHORT:    return "arquivo menor que o cabecalho de 24 bytes";
     case PCAP_ERR_MAGIC:    return "magic number desconhecido: nao e um arquivo .pcap";
@@ -132,6 +167,7 @@ const char *pcap_strerror(int code)
     case PCAP_ERR_RESERVED: return "bits reservados do campo de linktype diferentes de 0";
     case PCAP_ERR_TRUNCATED: return "o arquivo acaba no meio de um pacote";
     case PCAP_ERR_CAPLEN:   return "tamanho de pacote acima do limite de 262144 bytes";
+    case PCAP_ERR_IO:       return "falha do sistema ao ler o arquivo";
     default:                return "erro desconhecido";
     }
 }

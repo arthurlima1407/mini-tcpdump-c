@@ -1,14 +1,15 @@
 /*
 Testes do leitor de .pcap (M1).
 Degrau 1: leitura de inteiros nas duas ordens e cabecalho global.
-Degrau 2: cabecalho de cada pacote.
-Os cabecalhos sao montados em vetores, entao nao precisamos de arquivos para testar.
+Degrau 2: cabecalho de cada pacote e leitura em sequencia.
+Os cabecalhos sao montados em vetores; a leitura em sequencia usa arquivos temporarios (tmpfile).
 */
 
 #include "pcap.h"
 #include "check.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // grava um inteiro na ordem pedida (o inverso do pcap_read_*), para montar cabecalhos de teste
@@ -225,10 +226,115 @@ static void test_record_caplen_limit(void)
     CHECK(pcap_parse_record_header(r, sizeof(r), 0, &rec) == PCAP_ERR_CAPLEN);
 }
 
+static uint8_t packet[PCAP_MAX_CAPLEN];   // 256 KB: global para nao ocupar a pilha
+
+/*
+cria um arquivo temporario com os len bytes e volta para o inicio, pronto para leitura.
+o tmpfile e apagado sozinho no fclose.
+*/
+static FILE *file_with(const uint8_t *bytes, size_t len)
+{
+    FILE *fp = tmpfile();
+    if (fp == NULL) {
+        perror("tmpfile");
+        exit(1);
+    }
+    fwrite(bytes, 1, len, fp);
+    rewind(fp);
+    return fp;
+}
+
+// dois pacotes de tamanho impar: os registros nao sao alinhados, o segundo comeca logo depois
+static void test_read_sequence(void)
+{
+    printf("test_read_sequence\n");
+    for (int be = 0; be <= 1; be++) {
+        uint8_t f[16 + 3 + 16 + 5];
+        PcapRecordHeader rec;
+        make_record(f, be, 10, 1, 3, 3);
+        memcpy(f + 16, "abc", 3);
+        make_record(f + 19, be, 20, 2, 5, 1500);
+        memcpy(f + 35, "defgh", 5);
+
+        FILE *fp = file_with(f, sizeof(f));
+        CHECK(pcap_read_packet(fp, be, &rec, packet) == PCAP_OK);
+        CHECK(rec.ts_sec == 10 && rec.caplen == 3 && memcmp(packet, "abc", 3) == 0);
+        CHECK(pcap_read_packet(fp, be, &rec, packet) == PCAP_OK);
+        CHECK(rec.ts_sec == 20 && rec.caplen == 5 && memcmp(packet, "defgh", 5) == 0);
+        CHECK(rec.origlen == 1500);
+        CHECK(pcap_read_packet(fp, be, &rec, packet) == PCAP_EOF);
+        CHECK(pcap_read_packet(fp, be, &rec, packet) == PCAP_EOF);
+        fclose(fp);
+    }
+}
+
+/*
+corta um registro de 16 + 4 bytes em todos os pontos possiveis.
+so existem dois finais normais: 0 bytes (nenhum pacote) e 20 (pacote inteiro).
+*/
+static void test_read_every_cut(void)
+{
+    printf("test_read_every_cut\n");
+    uint8_t f[20];
+    make_record(f, 0, 1, 2, 4, 4);
+    memcpy(f + 16, "wxyz", 4);
+
+    for (size_t len = 0; len <= sizeof(f); len++) {
+        PcapRecordHeader rec;
+        FILE *fp = file_with(f, len);
+        int expected = len == 0 ? PCAP_EOF : len == 20 ? PCAP_OK : PCAP_ERR_TRUNCATED;
+        CHECK(pcap_read_packet(fp, 0, &rec, packet) == expected);
+        fclose(fp);
+    }
+}
+
+static void test_read_empty_packet(void)
+{
+    printf("test_read_empty_packet\n");
+    uint8_t f[16];
+    PcapRecordHeader rec;
+    make_record(f, 0, 1, 2, 0, 60);
+
+    FILE *fp = file_with(f, sizeof(f));
+    CHECK(pcap_read_packet(fp, 0, &rec, packet) == PCAP_OK);
+    CHECK(rec.caplen == 0);
+    CHECK(pcap_read_packet(fp, 0, &rec, packet) == PCAP_EOF);
+    fclose(fp);
+}
+
+// caplen mentiroso: tem que ser recusado sem escrever nada em packet
+static void test_read_huge_caplen(void)
+{
+    printf("test_read_huge_caplen\n");
+    uint8_t f[20];
+    PcapRecordHeader rec;
+    make_record(f, 0, 1, 2, 0xffffffffU, 0xffffffffU);
+    memcpy(f + 16, "wxyz", 4);
+    memset(packet, 0, 4);
+
+    FILE *fp = file_with(f, sizeof(f));
+    CHECK(pcap_read_packet(fp, 0, &rec, packet) == PCAP_ERR_CAPLEN);
+    CHECK(packet[0] == 0);
+    fclose(fp);
+}
+
+// um arquivo aberto so para escrita faz o fread falhar de verdade
+static void test_read_io_error(void)
+{
+    printf("test_read_io_error\n");
+    PcapRecordHeader rec;
+    FILE *fp = fopen("/dev/null", "wb");
+    CHECK(fp != NULL);
+    if (fp != NULL) {
+        CHECK(pcap_read_packet(fp, 0, &rec, packet) == PCAP_ERR_IO);
+        fclose(fp);
+    }
+}
+
 static void test_messages(void)
 {
     printf("test_messages\n");
-    for (int code = PCAP_ERR_CAPLEN; code <= PCAP_OK; code++) {
+    for (int code = PCAP_ERR_IO; code <= PCAP_EOF; code++) {
         CHECK(strcmp(pcap_strerror(code), "erro desconhecido") != 0);
     }
     CHECK(strcmp(pcap_linktype_name(1), "Ethernet") == 0);
@@ -252,6 +358,13 @@ int main(void)
     test_record_both_orders();
     test_record_short();
     test_record_caplen_limit();
+
+    printf("\n== M1 degrau 2: leitura em sequencia ==\n");
+    test_read_sequence();
+    test_read_every_cut();
+    test_read_empty_packet();
+    test_read_huge_caplen();
+    test_read_io_error();
 
     return check_summary();
 }
