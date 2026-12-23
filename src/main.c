@@ -126,5 +126,11 @@ int main(int argc, char *argv[])
         fprintf(stderr, "%s: pacote %llu: %s\n", argv[1], count + 1, pcap_strerror(rc));
         return 1;
     }
+
+    // o printf so enche um buffer: o fflush grava o resto e o ferror lembra falhas anteriores
+    if (fflush(stdout) != 0 || ferror(stdout)) {
+        fprintf(stderr, "minidump: falha ao gravar a saida\n");
+        return 1;
+    }
     return 0;
 }
