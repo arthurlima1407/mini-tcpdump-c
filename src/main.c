@@ -76,6 +76,13 @@ int main(int argc, char *argv[])
     uint8_t buf[PCAP_FILE_HEADER_LEN];
     size_t n = fread(buf, 1, sizeof(buf), fp);   // devolve quantos bytes conseguiu ler
 
+    // ler menos de 24 bytes pode ser arquivo curto ou falha do sistema: o ferror separa os dois
+    if (ferror(fp)) {
+        perror(argv[1]);
+        fclose(fp);
+        return 1;
+    }
+
     PcapFileHeader hdr;
     int rc = pcap_parse_file_header(buf, n, &hdr);
     if (rc != PCAP_OK) {
