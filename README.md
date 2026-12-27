@@ -7,7 +7,7 @@ O objetivo é aprender na prática como os pacotes são organizados byte a byte
 (Ethernet, IPv4, TCP, UDP, ICMP, ARP) e como o Linux entrega esses pacotes para
 um programa (raw sockets).
 
-> **Status:** em desenvolvimento. M0 concluído; M1 no degrau 2 de 5 (pacotes lidos em sequência).
+> **Status:** em desenvolvimento. M0 concluído; M1 no degrau 2 de 4 (pacotes lidos em sequência).
 
 ## Roteiro
 
@@ -16,9 +16,11 @@ um programa (raw sockets).
 | M0 | Tabela hash em C (base para as estatísticas) | concluído |
 | M1 | Parser de arquivos `.pcap` offline: Ethernet e IPv4 | em andamento |
 | M2 | TCP, UDP, ICMP e ARP, filtros e estatísticas | pendente |
-| M3 | Captura ao vivo com raw socket (`AF_PACKET`) | pendente |
-| M4 | `ping` próprio com ICMP (checksum e RTT) | pendente |
 | M5 | README final, demo e post | pendente |
+| M3 | Captura ao vivo com raw socket (`AF_PACKET`) | pendente |
+| M4 | `ping` próprio com ICMP (checksum e RTT) | fora do plano atual |
+
+A tabela segue a ordem de execução: o README final vem antes da captura ao vivo.
 
 ### M0: tabela hash
 
@@ -48,7 +50,12 @@ Especificação seguida: [draft-ietf-opsawg-pcap](https://datatracker.ietf.org/d
 | 2 | Registros de pacote (16 bytes + dados) e validação de tamanhos | feito |
 | 3 | Ethernet: MACs e EtherType | pendente |
 | 4 | IPv4: versão, IHL, tamanho, TTL, protocolo, IPs, checksum | pendente |
-| 5 | Gerador de `.pcap` sintético e casos de borda | pendente |
+
+Cada degrau só fecha com os casos de borda testados (quadro curto, tamanhos falsos, campos inválidos).
+
+**Ficou de fora de propósito:**
+
+- **Gerador de `.pcap` como programa separado:** os testes montam os próprios arquivos.
 
 Os números do arquivo são lidos byte a byte com deslocamentos (`pcap_read_u16`/`pcap_read_u32`),
 na ordem indicada pelo magic, sem depender da ordem da máquina que lê.
@@ -76,7 +83,6 @@ include/   headers (.h): tipos e protótipos
 src/       implementações (.c)
 tests/     testes unitários (check.h: macro CHECK compartilhada)
 samples/   capturas de exemplo baixadas (não versionado)
-tools/     ferramentas auxiliares (gerador de .pcap, a partir do M1)
 build/     binários gerados (não versionado)
 ```
 
