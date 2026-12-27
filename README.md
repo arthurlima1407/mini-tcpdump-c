@@ -82,6 +82,7 @@ normal (0 bytes onde começaria um pacote) de um arquivo cortado no meio de um p
 include/   headers (.h): tipos e protótipos
 src/       implementações (.c)
 tests/     testes unitários (check.h: macro CHECK compartilhada)
+           e test_minidump.sh, que confere mensagens e códigos de saída do programa
 samples/   capturas de exemplo baixadas (não versionado)
 build/     binários gerados (não versionado)
 ```

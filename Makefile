@@ -28,15 +28,19 @@ $(BUILD)/test_hash: tests/test_hash.c src/hash.c $(HDR) | $(BUILD)
 $(BUILD)/test_pcap: tests/test_pcap.c src/pcap.c $(HDR) | $(BUILD)
 	$(CC) $(CFLAGS) tests/test_pcap.c src/pcap.c -o $@
 
-test: $(BUILD)/test_hash $(BUILD)/test_pcap
+test: $(BUILD)/test_hash $(BUILD)/test_pcap $(BUILD)/minidump
 	./$(BUILD)/test_hash
 	./$(BUILD)/test_pcap
+	sh tests/test_minidump.sh ./$(BUILD)/minidump
 
+# ASan e UBSan saem com 1, o mesmo codigo dos erros do minidump; com 99 o script separa os dois
 asan: | $(BUILD)
 	$(CC) $(CFLAGS) $(ASAN) tests/test_hash.c src/hash.c -o $(BUILD)/test_hash_asan
 	$(CC) $(CFLAGS) $(ASAN) tests/test_pcap.c src/pcap.c -o $(BUILD)/test_pcap_asan
+	$(CC) $(CFLAGS) $(ASAN) src/main.c src/pcap.c -o $(BUILD)/minidump_asan
 	./$(BUILD)/test_hash_asan
 	./$(BUILD)/test_pcap_asan
+	ASAN_OPTIONS=exitcode=99 UBSAN_OPTIONS=exitcode=99 sh tests/test_minidump.sh ./$(BUILD)/minidump_asan
 
 clean:
 	rm -rf $(BUILD)
